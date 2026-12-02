@@ -1,0 +1,27 @@
+# adatok: a nyilvános dataset letölthető, a feldolgozott újragenerálható
+data/raw/public/
+data/processed/
+# a saját fotókat érdemes feltölteni (kis méret), ha mégsem: vedd ki a kommentet
+# data/raw/own/
+
+# modellsúlyok (nagyok) – az eredmények (json, png, csv) maradnak a repóban
+*.pt
+*.pth
+
+__pycache__/
+*.pyc
+.ipynb_checkpoints/
+.venv/
+venv/
+.idea/
+.DS_Store
+.gradio/
+
+.venv_laptop/
+_raw_transfer.zip
+hf_space/model/
+github_1/
+github_2/
+github_3/
+github_feltoltes/
+github_elokeszites.bat
