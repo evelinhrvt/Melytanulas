@@ -2,8 +2,9 @@
 
 Mély tanulás féléves projekt – Neumann János Egyetem, GAMF Kar.
 
-Egy fotóról, amelyen egyetlen elektronikai alkatrész látható, a modell megmondja
-annak típusát: **kondenzátor, dióda, IC, induktivitás, ellenállás, tranzisztor**.
+Elektronikai alkatrészek felismerése fotóról CNN segítségével: egy telefonnal készült képről, amelyen egyetlen alkatrész látható, a modell megmondja annak típusát (**ellenállás, kondenzátor, dióda, tranzisztor, IC, induktivitás**), és Grad-CAM hőtérképen megmutatja, hova figyelt.
+
+**Legjobb modell:** finomhangolt EfficientNet-B0 – macro F1 **0,982** a validáción, **0,954** a nyilvános teszten, **0,500** a saját fotókon.
 
 ## 1. A probléma
 
@@ -12,137 +13,126 @@ annak típusát: **kondenzátor, dióda, IC, induktivitás, ellenállás, tranzi
 | **Feladat típusa** | képosztályozás, 6 osztály |
 | **Bemenet** | RGB fotó egyetlen alkatrészről (224×224-re előkészítve) |
 | **Kimenet** | osztálycímke + osztályonkénti valószínűség + Grad-CAM hőtérkép |
-| **Gyakorlati jelentőség** | alkatrészválogatás (hobbi, oktatás, szerviz), raktári azonosítás, kezdők segítése; ipari párja a beültetett NYÁK-ok optikai ellenőrzése (AOI) |
-| **Mérőszámok** | macro F1 (fő, mert az osztályok kiegyensúlyozatlanok), accuracy, osztályonkénti precision/recall, confusion matrix, ROC-AUC |
+| **Gyakorlati jelentőség** | alkatrészválogatás (hobbi, oktatás, szerviz), raktári azonosítás; ipari párja a NYÁK-ok optikai ellenőrzése (AOI) |
+| **Mérőszámok** | macro F1 (fő, mert az osztályok kiegyensúlyozatlanok), accuracy, precision/recall, confusion matrix, ROC-AUC |
 
-**Fő kérdés:** mennyire általánosít egy kontrollált körülmények között fotózott
-adathalmazon tanított modell a saját, telefonnal, eltérő háttér előtt készített
-fotókra (domain shift)?
+**Fő kérdés:** mennyire általánosít egy nyilvános adathalmazokon tanított modell a saját, telefonnal, eltérő háttér előtt készített fotókra (domain shift)?
 
 ## 2. Adatok
 
 | Forrás | Szerep | Leírás |
 |---|---|---|
-| [ParsaVictor/pcb-component-classifier](https://huggingface.co/datasets/ParsaVictor/pcb-component-classifier) – `train.zip` | train + val | egyenként fotózott alkatrészek, 6 osztály |
-| ugyanaz – `holdout.zip` | `test_public` | a dataset saját, független része |
-| saját fotók (`data/raw/own/`) | `test_own` | telefonnal készült, más háttér és fény |
+| [ParsaVictor/pcb-component-classifier](https://huggingface.co/datasets/ParsaVictor/pcb-component-classifier) | train + val, `test_public` (holdout) | SMD-alkatrészek nyákról kivágva, kb. 92 px-es képek |
+| [ElectroCom61](https://data.mendeley.com/datasets/6scy6h8sjz) (CC BY 4.0) | train + val | furatszerelt alkatrészek Arduino-készletekből, változatos háttér; a 61 osztályból 12 van a 6 osztályunkra leképezve (`results/electrocom_mapping.json`) |
+| saját fotók | `test_own` | 68 telefonos fotó (osztályonként 10–13), 4 háttér; + 37 „ismeretlen” tárgy a bizonyossági küszöb vizsgálatához |
 
-> **TODO:** a dataset licencét ellenőrizni a Hugging Face oldalon és itt feltüntetni.
-
-A saját fotók elkészítésének szabályai: [docs/sajat_fotok.md](docs/sajat_fotok.md).
+A képadatok nincsenek a repóban: a nyilvános részek a `src/download_data.py` és a `src/download_electrocom.py` szkripttel letölthetők. A saját fotók szabályai: [docs/sajat_fotok.md](docs/sajat_fotok.md).
 
 ### Előfeldolgozás (`src/prepare_data.py`)
-1. sérült és túl kicsi (< 32 px) képek kiszűrése;
-2. címke egységesítése (`resistors_12.png` → `resistor`);
-3. pontos duplikátumok eltávolítása (MD5), a teljes állományon;
-4. közel-duplikátumok csoportosítása (256 bites dHash, Hamming-távolság ≤ 10);
-5. arányt megtartó átméretezés 224×224-re, a szél színével kitöltve (vágás helyett);
-6. felosztás – lásd lent;
-7. szivárgásszűrés: a tesztkép eldobva, ha közel azonos egy tanítóképpel.
+1. sérült és túl kicsi képek kiszűrése, címkék egységesítése;
+2. pontos duplikátumok eltávolítása (MD5) – az SMD-adatban 61 volt;
+3. közel-duplikátumok csoportosítása (256 bites dHash); egy ElectroCom-fotó kivágásai egy csoportba kerülnek;
+4. szivárgásszűrés: 12 holdout-kép egy tanítókép másolata volt, ezek kikerültek;
+5. arányt megtartó átméretezés 224×224-re, a szél színével kitöltve (vágás helyett).
 
-Eredmény: `results/data_report.json`, `results/figures/class_distribution.png`.
+### Felosztás
 
-### Train / validation / test
-- **train / val (80/20):** a nyilvános tanítórészből, `StratifiedGroupKFold`-dal –
-  osztályarányos, és a közel azonos képek ugyanabba a szettbe kerülnek.
-- **test_public:** a dataset holdout része, csak a legvégén használva.
-- **test_own:** a saját fotók; ez méri a valós használhatóságot.
-
-Augmentáció csak a train szeten (véletlen vágás, tükrözés, forgatás, színváltozás).
-A kiegyensúlyozatlanságot súlyozott cross-entropy kezeli.
-
-## 3. Modellek
-
-| Modell | Leírás | Miért |
+| Halmaz | Képek | Mire |
 |---|---|---|
-| `baseline_logreg` | HSV színhisztogram + egyszerűsített HOG → logisztikus regresszió | nem-neurális viszonyítási alap |
-| `simple_cnn` | 4 blokk (2×Conv-BN-ReLU + MaxPool), 32→256 csatorna, GAP, Dropout | nulláról tanított CNN |
-| `efficientnet_b0` | ImageNet-en előtanítva | jó pontosság / méret arány |
-| `mobilenet_v3` | MobileNetV3-Large, ImageNet-en előtanítva | gyors, mobilra/demóra |
+| train | 3106 | tanítás |
+| val | 777 | modell- és hiperparaméter-választás |
+| test_public | 102 | nyilvános holdout, csak a végén |
+| test_own | 68 | saját fotók – a valós használhatóság mérése |
 
-Transfer learning módok: `feature` (csak a fej tanul), `finetune` (utolsó N blokk is,
-10× kisebb learning rate-tel), `full`.
+A train/val felosztás `StratifiedGroupKFold`-dal készül: osztályarányos, és a közel azonos képek ugyanabba a halmazba kerülnek. Augmentáció csak a train halmazon van; a kiegyensúlyozatlanságot súlyozott cross-entropy kezeli.
 
-## 4. Futtatás
+## 3. Modellek és tanítás
 
-### Telepítés
+| Modell | Leírás |
+|---|---|
+| `baseline_logreg` | HSV színhisztogram + HOG → logisztikus regresszió (nem neurális alap) |
+| `simple_cnn` | saját CNN, 4 blokk, kb. 1,2 M paraméter, nulláról tanítva |
+| `efficientnet_b0` | ImageNet-en előtanítva; `feature` (csak a fej) vagy `finetune` |
+| `mobilenet_v3` | MobileNetV3-Large, ImageNet-en előtanítva |
+
+Alapbeállítás: AdamW (lr 1e-3, a backbone-on 10× kisebb), koszinusz ütemezés, batch 32, dropout 0,3, early stopping (türelem 7). A tanítás CPU-n futott.
+
+## 4. Eredmények
+
+| Modell | Val macro F1 | test_public macro F1 | test_own macro F1 |
+|---|---|---|---|
+| Baseline | 0,632 | 0,515 | 0,159 |
+| Saját CNN | 0,851 | 0,800 | 0,156 |
+| EfficientNet-B0, feature | 0,866 | 0,564 | 0,425 |
+| **EfficientNet-B0, finetune** | **0,982** | **0,954** | **0,500** |
+| – augmentáció nélkül | 0,987 | 1,000 | 0,474 |
+| – SGD optimalizálóval | 0,964 | 0,867 | 0,489 |
+| MobileNetV3, finetune | 0,972 | 0,942 | 0,413 |
+
+- **Domain shift:** az első kör csak SMD-adaton tanult, és a saját fotókon 0,10 volt az eredmény (`results/v1_csak_smd/`). Az ElectroCom61 bevonása után 0,50 lett.
+- **Hibák:** a leggyakoribb tévesztések: ellenállás → dióda, induktivitás → ellenállás vagy kondenzátor, fémtokos tranzisztor → kondenzátor. A toroid tekercs és a fémtokos tranzisztor hiányzik a tanítóadatból.
+- **Grad-CAM:** a végső modell figyelme már az alkatrészen van, nem a háttéren (`results/figures/gradcam_*.png`).
+
+Részletek: [results/comparison.md](results/comparison.md), futásonként `results/runs/<futás>/` (metrikák, confusion matrix, learning curve, hibás képek).
+
+## 5. Futtatás
+
 ```bash
 python -m venv .venv
-source .venv/bin/activate        # Windows: .venv\Scripts\activate
+.venv\Scripts\activate             # Linux/macOS: source .venv/bin/activate
 pip install -r requirements.txt
-```
-A tanításhoz GPU ajánlott: [notebooks/colab_futtatas.ipynb](notebooks/colab_futtatas.ipynb).
 
-### Teljes folyamat
+python -m src.download_data
+python -m src.download_electrocom
+python -m src.prepare_data
+python -m src.baseline
+python -m src.run_all                # az összes kísérlet egymás után
+python -m src.evaluate --run results/runs/effnet_finetune
+python -m src.compare
+python -m src.gradcam --run results/runs/effnet_finetune --split test_own
+```
+
+A modellsúlyok (`*.pt`) méretük miatt nincsenek a repóban; a tanítás után a `results/runs/<futás>/best.pt` fájlba kerülnek.
+
+## 6. Webes demó
+
 ```bash
-python -m src.download_data                      # adatok letöltése
-python -m src.prepare_data                       # tisztítás + felosztás
-python -m src.baseline                           # baseline
-
-python -m src.train --model simple_cnn --epochs 40 --lr 1e-3
-python -m src.train --model efficientnet_b0 --mode feature --epochs 15
-python -m src.train --model efficientnet_b0 --mode finetune --unfreeze-blocks 3
-python -m src.train --model mobilenet_v3 --mode finetune
-
-python -m src.evaluate --run results/runs/<run>  # csak a kiválasztott modell(ek)re!
-python -m src.compare                            # összehasonlító táblázat + ábra
-python -m src.gradcam --run results/runs/<run> --split test_own --only-errors
-python -m app.app --run results/runs/<legjobb_run>
+python -m app.app --run results/runs/effnet_finetune         # http://127.0.0.1:7860
 ```
 
-### Kísérletek
-
-| # | Vizsgált kérdés | Parancs (eltérés az alaptól) |
-|---|---|---|
-| 1 | saját CNN vs. pretrained | `--model simple_cnn` vs. `--model efficientnet_b0` |
-| 2 | feature extraction vs. fine-tuning | `--mode feature / finetune / full` |
-| 3 | hány blokkot engedjünk fel | `--unfreeze-blocks 1 / 3 / 6` |
-| 4 | Adam vs. SGD | `--optimizer adam --lr 1e-3` vs. `--optimizer sgd --lr 1e-2` |
-| 5 | learning rate | `--lr 1e-2 / 1e-3 / 1e-4` |
-| 6 | augmentáció hatása | `--no-augment` |
-| 7 | dropout | `--dropout 0 / 0.3 / 0.5` |
-| 8 | BatchNorm (saját CNN) | `--model simple_cnn --no-bn` |
-| 9 | osztálysúlyozás | `--no-class-weights` |
-
-Minden futás egy sort ír a `results/experiments.csv`-be (val eredmény, train–val
-rés, idő), így a kísérletek a teszt használata nélkül összevethetők.
-
-## 5. Eredmények
-
-> Kitöltendő a futtatások után: `results/comparison.md`, `results/figures/`.
-
-## 6. Hibaelemzés és interpretálhatóság
-
-- confusion matrix szettenként (`confusion_<split>.png`);
-- legmagabiztosabb hibák képei (`errors_<split>.png`), jóslatok CSV-ben;
-- `test_public` vs. `test_own` különbsége (domain gap) a `compare.py`-ban;
-- Grad-CAM: a modell az alkatrészt vagy a hátteret nézi-e;
-- magabiztossági küszöb: hány kép mehetne emberi ellenőrzésre adott pontosság mellett.
+A Gradio-felület feltöltött fotóra vagy webkamera-képre adja vissza a három legvalószínűbb osztályt és a Grad-CAM hőtérképet; 60% alatti bizonyosságnál „bizonytalan jóslatot” jelez. Windowson a `laptop_inditas.bat` egy kattintással elindítja, nyilvános (ideiglenes) linkkel. A `hf_space/` mappa a Hugging Face Spaces-re szánt változat.
 
 ## 7. Korlátok
 
-- csak 6 osztály, egyetlen alkatrész képenként, nincs „egyik sem” osztály;
-- SMD alkatrészek és beültetett NYÁK nem szerepel;
-- a nyilvános adat egységes fotózási körülményei torzítást okozhatnak;
-- a saját tesztszett kicsi, így az eredmények bizonytalansága nagy.
+- csak 6 osztály, képenként egy alkatrész, nincs „egyik sem” osztály;
+- a toroid tekercs és a fémtokos tranzisztor hiányzik a tanítóadatból;
+- a saját teszthalmaz kicsi (68 kép), így az eredmény bizonytalansága nagy;
+- CPU-s tanítás miatt kevés hiperparaméter-kombináció.
 
 ## 8. MI-eszközök használata
 
 Lásd [docs/AI_hasznalat.md](docs/AI_hasznalat.md).
 
 ## Projektstruktúra
+
 ```
-src/config.py        útvonalak, osztályok, konstansok
-src/download_data.py adatletöltés
-src/preprocess.py    közös képelőkészítés (tanítás + app)
-src/prepare_data.py  tisztítás, duplikációk, felosztás
-src/dataset.py       PyTorch Dataset, augmentáció, osztálysúlyok
-src/models.py        saját CNN, EfficientNet-B0, MobileNetV3
-src/baseline.py      nem-neurális baseline
-src/train.py         tanítás, early stopping, learning curve
-src/evaluate.py      kiértékelés a tesztszetteken
-src/metrics.py       közös metrikák, confusion matrix
-src/compare.py       modellek összehasonlítása
-src/gradcam.py       Grad-CAM
-app/app.py           Gradio demó
+src/config.py               útvonalak, osztályok, konstansok
+src/download_data.py        SMD-adat letöltése (Hugging Face)
+src/download_electrocom.py  ElectroCom61 letöltése, kivágás, osztályleképezés
+src/preprocess.py           közös képelőkészítés (tanítás + app)
+src/prepare_data.py         tisztítás, duplikátumok, felosztás
+src/dataset.py              PyTorch Dataset, augmentáció, osztálysúlyok
+src/models.py               saját CNN, EfficientNet-B0, MobileNetV3
+src/baseline.py             nem neurális baseline
+src/train.py                tanítás, early stopping, learning curve
+src/run_all.py              a teljes kísérletsor
+src/evaluate.py             kiértékelés a tesztszetteken
+src/metrics.py              közös metrikák, confusion matrix
+src/compare.py              modellek összehasonlítása
+src/gradcam.py              Grad-CAM
+src/utils.py                segédfüggvények
+src/hf_upload.py            feltöltés Hugging Face Spaces-re
+app/app.py                  Gradio demó
+hf_space/                   Hugging Face Space változat
+results/                    metrikák, ábrák, kísérleti eredmények
 ```
