@@ -1,7 +1,0 @@
-run,model,mode,optimizer,lr,batch,augment,class_weights,dropout,epochs_run,best_epoch,val_acc,val_macro_f1,train_val_acc_gap,params_trainable,minutes
-effnet_finetune,efficientnet_b0,finetune,adamw,0.001,32,True,True,0.3,12,11,0.9846,0.9822,-0.0129,3163426,87.3
-mobilenet_finetune,mobilenet_v3,finetune,adamw,0.001,32,True,True,0.3,12,10,0.973,0.9722,-0.0113,2988006,56.4
-effnet_feature,efficientnet_b0,feature,adamw,0.001,32,True,True,0.3,10,8,0.8623,0.8657,-0.0304,7686,58.2
-simple_cnn,simple_cnn,-,adamw,0.001,32,True,True,0.3,25,23,0.8494,0.8511,-0.0458,1174758,301.8
-effnet_noaug,efficientnet_b0,finetune,adamw,0.001,32,False,True,0.3,12,12,0.9871,0.9868,0.0026,3163426,62.6
-effnet_sgd,efficientnet_b0,finetune,sgd,0.01,32,True,True,0.3,12,11,0.9665,0.9641,-0.0354,3163426,61.9
