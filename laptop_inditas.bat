@@ -1,15 +1,33 @@
 @echo off
-REM Alkatresz-felismero inditasa egy masik gepen (pl. laptop).
-REM Elofeltetel: Python 3.11+ telepitve ("Add python.exe to PATH" bepipalva).
+chcp 65001 >nul
+REM Alkatresz-felismero inditasa nyilvanos linkkel (Gradio share, max. 72 ora).
 cd /d "%~dp0"
-if not exist .venv_laptop (
-    echo Elso inditas: kornyezet letrehozasa es csomagok telepitese, ez par percig tart...
+
+where python >nul 2>nul
+if errorlevel 1 (
+    echo.
+    echo [HIBA] Nincs Python ezen a gepen.
+    echo Telepitsd: https://www.python.org/downloads/  ^(3.12^), es pipald be: "Add python.exe to PATH".
+    echo Utana inditsd ujra ezt a fajlt.
+    pause
+    exit /b 1
+)
+
+if not exist .venv_laptop\Scripts\python.exe (
+    echo Elso inditas: kornyezet letrehozasa es csomagok telepitese, ez 5-10 percig tart...
     python -m venv .venv_laptop
     .venv_laptop\Scripts\python.exe -m pip install --upgrade pip
     .venv_laptop\Scripts\python.exe -m pip install torch torchvision --index-url https://download.pytorch.org/whl/cpu
     .venv_laptop\Scripts\python.exe -m pip install numpy pandas pillow scikit-learn matplotlib tabulate huggingface_hub gradio
 )
-echo A demo indul: http://127.0.0.1:7860  (bezaras: Ctrl+C vagy az ablak bezarasa)
-start "" http://127.0.0.1:7860
-.venv_laptop\Scripts\python.exe -m app.app --run results/runs/effnet_finetune
+
+echo.
+echo ================================================================
+echo  A demo indul. Par masodperc mulva megjelenik egy sor:
+echo     * Running on public URL: https://xxxx.gradio.live
+echo  EZT a linket nyisd meg barmelyik gepen vagy telefonon.
+echo  Amig ez az ablak nyitva van, a link mukodik (max. 72 oraig).
+echo ================================================================
+echo.
+.venv_laptop\Scripts\python.exe -m app.app --run results/runs/effnet_finetune --share
 pause
